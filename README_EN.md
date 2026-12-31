@@ -67,6 +67,8 @@ Search for `relay` in the node library:
 | Relay Chat | Calls `/v1/chat/completions`. Connect an image for vision models |
 | Relay Image | Text-to-image and image editing, with multiple reference images |
 | Relay Video | Text-to-video and image-to-video. Polls progress and downloads the result |
+| Relay TTS | Calls `/v1/audio/speech` (text-to-speech) and returns an `AUDIO` output |
+| Relay STT | Calls `/v1/audio/transcriptions` (speech-to-text). Connect an `AUDIO` input, returns the transcript |
 | Relay Models | Lists the relay's models |
 
 **Image formats:** `images`, `images-json`, `chat`, `gemini`.

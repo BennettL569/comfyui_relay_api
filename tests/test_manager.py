@@ -633,7 +633,7 @@ async def t_language(mock):
 
     with open(os.path.join(PLUGIN, "locales", "zh", "nodeDefs.json"), encoding="utf-8") as f:
         node_defs = json.load(f)
-    assert set(node_defs) == {"RelayAPI_Chat", "RelayAPI_Image", "RelayAPI_Video", "RelayAPI_Models"}, set(node_defs)
+    assert set(node_defs) == {"RelayAPI_Chat", "RelayAPI_Image", "RelayAPI_Video", "RelayAPI_TTS", "RelayAPI_STT", "RelayAPI_Models"}, set(node_defs)
     for name in ("LICENSE", "pyproject.toml", "relays.example.json", "tools/create_shortcut.ps1", "tools/create_shortcut.bat",
                  "tools/start_manager.bat", "tools/start_manager.sh"):
         assert not CJK.search(_plugin_text(name)), f"{name} 里还有中文"

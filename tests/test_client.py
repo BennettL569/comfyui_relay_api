@@ -19,7 +19,7 @@ os.environ["COMFY_RELAY_LANG"] = "zh"  # 断言用的是中文原话，顺带核
 os.environ["COMFY_RELAY_ALLOW_PRIVATE_DOWNLOADS"] = "1"  # 模拟的第三方存储在本机。关掉时的行为在 t_download_safety 里单独测
 
 import relay_client as rc  # noqa: E402
-from mock_relay import KEY, KEY_LIMITED, MP4, PNG, MockRelay  # noqa: E402
+from mock_relay import KEY, KEY_LIMITED, MP4, PNG, WAV, MockRelay  # noqa: E402
 
 RELAY_PORT, CDN_PORT = 18911, 18912
 WAIT = dict(poll_interval=0.2, timeout=30, check_interrupt=None)
@@ -435,8 +435,28 @@ async def t_interrupt(mock):
     assert loop.time() - start < 4, "取消响应太慢"
 
 
+async def t_speech(mock):
+    common = dict(timeout=30, check_interrupt=None)
+    raw, ctype = await rc.speech_api(relay(), "tts-1", "你好", voice="alloy", extra={"speed": 1.1}, **common)
+    assert raw.startswith(b"RIFF") and ctype == "audio/wav", (ctype, raw[:8])
+    info = mock.last("speech")
+    assert info["model"] == "tts-1" and info["input"] == "你好" and info["voice"] == "alloy" and info["format"] == "wav", info
+    await expect_error_async(rc.speech_api(relay(), "tts-error-200", "你好", **common), "额度不足")
+    await expect_error_async(rc.speech_api(relay(), "tts-fail", "你好", **common), "no such model")
+
+
+async def t_transcribe(mock):
+    common = dict(timeout=30, check_interrupt=None)
+    text = await rc.transcribe_api(relay(), "whisper-1", WAV, language="zh", **common)
+    assert text == f"heard:{len(WAV)}:zh", text
+    info = mock.last("transcriptions")
+    assert info["model"] == "whisper-1" and info["language"] == "zh" and info["filename"] == "audio.wav", info
+    await expect_error_async(rc.transcribe_api(relay(), "asr-fail", WAV, **common), "model not found")
+    await expect_error_async(rc.transcribe_api(relay(), "asr-error-200", WAV, **common), "余额不足")
+
+
 TESTS = [t_config, t_extra, t_parsers, t_models, t_chat, t_images, t_chat_image, t_gemini,
-         t_video_unified, t_video_openai, t_video_chat, t_video_custom, t_video_task, t_download_safety, t_secrets_in_errors, t_poll_failures, t_interrupt]
+         t_video_unified, t_video_openai, t_video_chat, t_video_custom, t_video_task, t_download_safety, t_secrets_in_errors, t_poll_failures, t_interrupt, t_speech, t_transcribe]
 
 
 async def main() -> int:

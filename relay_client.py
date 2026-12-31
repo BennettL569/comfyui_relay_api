@@ -650,6 +650,108 @@ async def list_models(relay: Relay, *, timeout: float = 60.0) -> list[str]:
     return sorted({str(i["id"]) for i in items if isinstance(i, dict) and i.get("id")})
 
 
+# ---------- 音频 ----------
+
+@_scrub_errors
+async def request_raw(
+    session: aiohttp.ClientSession,
+    relay: Relay,
+    method: str,
+    path: str,
+    *,
+    json_body: Any = None,
+    form: aiohttp.FormData | None = None,
+    timeout: float = 120.0,
+    max_bytes: int = MAX_RESPONSE,
+) -> tuple[bytes, str]:
+    """和 request_json 一样，但返回原始字节和内容类型：TTS 返回的是音频文件，不是 JSON。"""
+    url = relay.url(path)
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            async with session.request(
+                method, url, json=json_body, data=form, headers=relay.headers(),
+                allow_redirects=False, timeout=_timeout(timeout), **relay.proxy_args,
+            ) as resp:
+                status, ctype = resp.status, resp.content_type
+                location = resp.headers.get("Location") if status in REDIRECT_CODES else None
+                if not location:
+                    body = await _read_limited(resp, max_bytes)
+                    break
+            url = _follow_same_origin(relay, method, url, location, resend=status in (307, 308) and form is None)
+        else:
+            raise RelayError(tr("Too many redirects: {url}", url=url))
+    except TimeoutError:
+        raise RelayError(tr("Request timed out ({seconds} s): {method} {url}", seconds=f"{timeout:g}", method=method, url=url)) from None
+    except aiohttp.ClientError as e:
+        raise RelayError(tr('Cannot reach relay "{name}": {error}', name=relay.name, error=e)) from None
+    if status >= 400:
+        raise RelayError(tr("{method} {url} returned HTTP {status}: {detail}", method=method, url=url, status=status,
+                            detail=describe_body(_decode(body, None), ctype)))
+    return body, ctype
+
+
+def _audio_error(data: bytes, ctype: str, what: str) -> RelayError:
+    """有的站出错也回 HTTP 200，把 JSON 错误放在 body 里。"""
+    text = _decode(data, None)
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return RelayError(tr("{what} failed: {detail}", what=what, detail=short(text) or ctype))
+    if isinstance(payload, dict) and payload.get("error"):
+        err = payload["error"]
+        message = (err.get("message") or err.get("msg")) if isinstance(err, dict) else err
+        return RelayError(tr("{what} failed: {detail}", what=what, detail=short(message or err)))
+    return RelayError(tr("{what} failed: {detail}", what=what, detail=short(payload)))
+
+
+async def speech_api(
+    relay: Relay, model: str, text: str, *, voice: str = "", response_format: str = "wav",
+    extra: dict | None = None, timeout: float = 300.0, check_interrupt: CheckInterrupt,
+) -> tuple[bytes, str]:
+    """OpenAI 语音接口 POST /v1/audio/speech，返回音频字节和它的 MIME 类型。"""
+    fields: dict[str, Any] = {"model": model, "input": text, "response_format": response_format}
+    if voice:
+        fields["voice"] = voice
+    body = merge_extra(fields, extra or {})
+    async with new_session() as session:
+        raw, ctype = await guarded(
+            request_raw(session, relay, "POST", "/v1/audio/speech", json_body=body, timeout=timeout), check_interrupt
+        )
+    if ctype == "application/json" or raw.lstrip()[:1] == b"{":
+        raise _audio_error(raw, ctype, tr("Speech request"))
+    if not raw:
+        raise RelayError(tr("Speech request failed: the relay returned an empty body"))
+    return raw, ctype or "audio/wav"
+
+
+async def transcribe_api(
+    relay: Relay, model: str, audio: bytes, *, filename: str = "audio.wav", language: str = "",
+    extra: dict | None = None, timeout: float = 300.0, check_interrupt: CheckInterrupt,
+) -> str:
+    """OpenAI 转写接口 POST /v1/audio/transcriptions，返回识别文本。"""
+    form = aiohttp.FormData(default_to_multipart=True)
+    form.add_field("model", model)
+    if language:
+        form.add_field("language", language)
+    form.add_field("response_format", "json")
+    for key, value in (extra or {}).items():
+        form.add_field(key, form_value(value))
+    form.add_field("file", audio, filename=filename, content_type="audio/wav")
+    async with new_session() as session:
+        raw, ctype = await guarded(
+            request_raw(session, relay, "POST", "/v1/audio/transcriptions", form=form, timeout=timeout), check_interrupt
+        )
+    try:
+        data = json.loads(_decode(raw, None))
+    except ValueError:
+        return _decode(raw, None).strip()
+    if isinstance(data, dict) and data.get("error"):
+        raise _audio_error(raw, ctype, tr("Transcription request"))
+    if isinstance(data, dict) and "text" in data:
+        return str(data["text"])
+    return _decode(raw, None).strip()
+
+
 # ---------- 生图 ----------
 
 def find_image_refs(message: dict) -> list[str]:
