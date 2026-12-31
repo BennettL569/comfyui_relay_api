@@ -8,6 +8,7 @@ import asyncio
 import base64
 import io
 import json
+import wave
 
 import av
 import numpy as np
@@ -38,7 +39,18 @@ def make_mp4() -> bytes:
     return buf.getvalue()
 
 
+def make_wav(seconds: float = 0.1, rate: int = 16000) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x00" * int(rate * seconds))
+    return buf.getvalue()
+
+
 PNG = make_png()
+WAV = make_wav()
 THOUGHT_PNG = make_png((0, 0, 255))
 MP4 = make_mp4()
 PNG_B64 = base64.b64encode(PNG).decode()
@@ -132,6 +144,10 @@ class MockRelay:
         "MiniMax-H3": ["openai"],
         "wan 3.0-720p-30s": ["openai"],
         "text-embedding-3-small": ["embeddings"],
+        "tts-1": ["openai"],
+        "cosyvoice-2": ["openai"],
+        "whisper-1": ["openai"],
+        "fun-asr": ["openai"],
     }
     TASK_MODELS = {"MiniMax-H3", "wan 3.0-720p-30s"}  # 任务插件认领的模型，和真实 new-api 一样 owned_by 是 task plugin
 
@@ -303,6 +319,36 @@ class MockRelay:
         self.log("task_content", {"key": request.match_info["key"], "auth": request.headers.get("Authorization")})
         return web.Response(body=MP4, content_type="video/mp4")
 
+    # ---- 音频 ----
+    async def speech(self, request: web.Request):
+        body = await request.json()
+        self.log("speech", {"model": body.get("model"), "input": body.get("input"),
+                            "voice": body.get("voice"), "format": body.get("response_format"),
+                            "auth": request.headers.get("Authorization")})
+        if body.get("model") == "tts-error-200":
+            return web.json_response({"error": {"message": "额度不足"}})
+        if body.get("model") == "tts-fail":
+            return web.json_response({"error": {"message": "no such model"}}, status=404)
+        if not body.get("input"):
+            return web.json_response({"error": {"message": "input required"}}, status=400)
+        return web.Response(body=WAV, content_type="audio/wav")
+
+    async def transcriptions(self, request: web.Request):
+        form = await request.post()
+        model = form.get("model")
+        upload = form.get("file")
+        audio = upload.file.read() if upload is not None else b""
+        self.log("transcriptions", {"model": model, "language": form.get("language"),
+                                    "filename": getattr(upload, "filename", ""), "size": len(audio),
+                                    "auth": request.headers.get("Authorization")})
+        if model == "asr-fail":
+            return web.json_response({"error": {"message": "model not found"}}, status=404)
+        if model == "asr-error-200":
+            return web.json_response({"error": {"message": "余额不足"}})
+        if not audio.startswith(b"RIFF"):
+            return web.json_response({"error": {"message": "file is not a WAV"}}, status=400)
+        return web.json_response({"text": f"heard:{len(audio)}:{form.get('language') or 'auto'}"})
+
     # ---- 中转站自己的文件和重定向 ----
     async def owned_file(self, request: web.Request):
         return web.Response(body=PNG, content_type="image/png")
@@ -333,6 +379,8 @@ class MockRelay:
             web.post("/v1/chat/completions", self.chat),
             web.post("/v1/images/generations", self.images_generations),
             web.post("/v1/images/edits", self.images_edits),
+            web.post("/v1/audio/speech", self.speech),
+            web.post("/v1/audio/transcriptions", self.transcriptions),
             web.post("/v1beta/models/{tail:.+}", self.gemini),
             web.post("/v1/video/generations", self.unified_create),
             web.get("/v1/video/generations/{tid}", self.unified_get),

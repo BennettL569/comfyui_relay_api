@@ -5,6 +5,7 @@ import base64
 import logging
 import re
 import time
+import wave
 from io import BytesIO
 
 import numpy as np
@@ -169,6 +170,42 @@ def _parse_size(text: str) -> tuple[int, int] | None:
 
 
 # ---------- 节点 ----------
+
+def _wav_bytes(audio: dict) -> bytes:
+    """AUDIO 输入 -> WAV 字节，用于上传到 /v1/audio/transcriptions。"""
+    wf = audio["waveform"].detach().cpu().float()
+    if wf.dim() == 3:
+        wf = wf[0]
+    wf = wf.clamp(-1, 1)
+    pcm = (wf.numpy().T * 32767.0).astype("<i2")
+    buf = BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(pcm.shape[1])
+        w.setsampwidth(2)
+        w.setframerate(int(audio["sample_rate"]))
+        w.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def _wav_tensor(raw: bytes) -> tuple[torch.Tensor, int]:
+    """WAV 字节 -> (waveform [1, C, T], sample_rate)，给 io.Audio.Output 用。"""
+    try:
+        with wave.open(BytesIO(raw), "rb") as w:
+            ch, sw, sr, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+            frames = w.readframes(n)
+    except wave.Error as e:
+        raise rc.RelayError(tr("The relay did not return a WAV file: {detail}", detail=str(e))) from None
+    if sw == 2:
+        arr = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+    elif sw == 1:
+        arr = (np.frombuffer(frames, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+    elif sw == 4:
+        arr = np.frombuffer(frames, dtype="<i4").astype(np.float32) / 2147483648.0
+    else:
+        raise rc.RelayError(tr("Unsupported WAV sample width: {width}", width=sw))
+    arr = arr.reshape(-1, ch).T
+    return torch.from_numpy(arr)[None, ...], sr
+
 
 class RelayChat(io.ComfyNode):
     @classmethod
@@ -442,6 +479,72 @@ class RelayVideo(io.ComfyNode):
             )
 
         return io.NodeOutput(_to_video(video), url)
+
+
+class RelayTTS(io.ComfyNode):
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="RelayAPI_TTS",
+            display_name="Relay TTS",
+            category=CATEGORY,
+            description="Calls /v1/audio/speech on a relay (OpenAI-compatible). Returns an AUDIO output; connect it to Save Audio / Preview Audio.",
+            search_aliases=["relay", "中转站", "tts", "speech", "voice", "语音", "配音", "文字转语音"],
+            inputs=[
+                relay_input(),
+                model_input("tts-1 / gpt-4o-mini-tts / cosyvoice-2"),
+                io.String.Input("text", display_name="text", multiline=True, default=""),
+                io.String.Input("voice", display_name="voice", default="",
+                                tooltip="Optional. The relay's voice name, e.g. alloy or female-shaonv; leave empty to use the model default"),
+                extra_input(),
+                timeout_input(300),
+            ],
+            outputs=[io.Audio.Output(display_name="audio")],
+        )
+
+    @classmethod
+    async def execute(cls, relay, model, text, voice, extra_json, timeout) -> io.NodeOutput:
+        r = rc.get_relay(relay)
+        _show(cls, tr("Generating speech…"))
+        raw, ctype = await rc.speech_api(
+            r, _require(model, tr("model")), _require(text, "text"), voice=voice.strip(),
+            response_format="wav", extra=rc.parse_extra(extra_json), timeout=timeout, check_interrupt=_check_interrupt,
+        )
+        wf, sr = _wav_tensor(raw)
+        return io.NodeOutput({"waveform": wf, "sample_rate": sr})
+
+
+class RelaySTT(io.ComfyNode):
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="RelayAPI_STT",
+            display_name="Relay STT",
+            category=CATEGORY,
+            description="Calls /v1/audio/transcriptions on a relay (OpenAI-compatible). Takes an AUDIO input and returns the transcript.",
+            search_aliases=["relay", "中转站", "stt", "asr", "whisper", "transcribe", "语音转文字", "转写"],
+            inputs=[
+                relay_input(),
+                model_input("whisper-1 / sensevoice-small"),
+                io.Audio.Input("audio"),
+                io.String.Input("language", display_name="language", default="",
+                                tooltip="Optional. ISO code such as zh or en; leave empty to auto-detect"),
+                extra_input(),
+                timeout_input(300),
+            ],
+            outputs=[io.String.Output(display_name="text")],
+            is_output_node=True,
+        )
+
+    @classmethod
+    async def execute(cls, relay, model, audio, language, extra_json, timeout) -> io.NodeOutput:
+        r = rc.get_relay(relay)
+        _show(cls, tr("Transcribing…"))
+        text = await rc.transcribe_api(
+            r, _require(model, tr("model")), _wav_bytes(audio), language=language.strip(),
+            extra=rc.parse_extra(extra_json), timeout=timeout, check_interrupt=_check_interrupt,
+        )
+        return io.NodeOutput(text, ui=ui.PreviewText(text))
 
 
 class RelayModels(io.ComfyNode):

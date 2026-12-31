@@ -1,9 +1,9 @@
-"""ComfyUI 中转站 API 节点：文本对话 / 生图 / 生视频，支持同时配置多个中转站，自带中转站管理器。"""
+"""ComfyUI 中转站 API 节点：文本对话 / 生图 / 生视频 / 语音，支持同时配置多个中转站，自带中转站管理器。"""
 from comfy_api.latest import ComfyExtension, io
 from server import PromptServer
 
 from . import manager_api
-from .nodes import RelayChat, RelayImage, RelayModels, RelayVideo
+from .nodes import RelayChat, RelayImage, RelayModels, RelaySTT, RelayTTS, RelayVideo
 
 WEB_DIRECTORY = "./web"
 
@@ -34,7 +34,7 @@ _register_routes()
 
 class RelayAPIExtension(ComfyExtension):
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
-        return [RelayChat, RelayImage, RelayVideo, RelayModels]
+        return [RelayChat, RelayImage, RelayVideo, RelayTTS, RelaySTT, RelayModels]
 
 
 async def comfy_entrypoint() -> RelayAPIExtension:

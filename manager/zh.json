@@ -248,5 +248,12 @@
   "Allow changing relays in the ComfyUI sidebar": "允许在 ComfyUI 侧边栏里修改中转站",
   "Off by default. When it is on, anything that reaches ComfyUI from this computer, such as a tunnel, could change where your prompts go.": "默认关闭。打开后，从这台电脑访问 ComfyUI 的程序（比如内网穿透）都可能改掉提示词的发送地址。",
   "Testing an unsaved address is only available in the Relay Manager window": "测试没保存的地址只能在「中转站管理器」窗口里做",
-  "Check them, then save": "检查一下没问题就可以保存"
+  "Check them, then save": "检查一下没问题就可以保存",
+  "Generating speech…": "生成语音中…",
+  "Transcribing…": "转写中…",
+  "Speech request": "语音请求",
+  "Transcription request": "转写请求",
+  "Speech request failed: the relay returned an empty body": "语音请求失败：中转站返回了空内容",
+  "The relay did not return a WAV file: {detail}": "中转站没有返回 WAV 文件：{detail}",
+  "Unsupported WAV sample width: {width}": "不支持的 WAV 采样位宽：{width}"
 }

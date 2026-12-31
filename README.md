@@ -76,6 +76,8 @@ git clone https://github.com/BennettL569/comfyui_relay_api.git
 | 中转站 · 文本对话（Relay Chat） | 调用 `/v1/chat/completions`，接上图片就能识图、反推提示词，回复直接显示在节点上 |
 | 中转站 · 生图（Relay Image） | 文生图、改图，参考图可以一次接多张（图片批次） |
 | 中转站 · 生视频（Relay Video） | 文生视频、图生视频，自动轮询进度并下载成片，接「保存视频」节点即可 |
+| 中转站 · 语音合成（Relay TTS） | 调用 `/v1/audio/speech`，文字转语音，输出 `AUDIO` 可接「保存音频」/「预览音频」 |
+| 中转站 · 语音转文字（Relay STT） | 调用 `/v1/audio/transcriptions`，接上 `AUDIO` 输入，返回识别文本 |
 | 中转站 · 模型列表（Relay Models） | 列出站里有哪些模型 |
 
 ### 生图的「接口格式」
